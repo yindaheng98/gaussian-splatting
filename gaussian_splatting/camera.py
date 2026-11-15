@@ -6,6 +6,10 @@ import logging
 from .utils import focal2fov, fov2focal, getK, getProjectionMatrix, getWorld2View2, read_image, read_image_mask, read_depth, read_depth_mask, matrix_to_quaternion
 
 
+def identity_postprocess(camera: 'Camera', x: torch.Tensor) -> torch.Tensor:
+    return x
+
+
 class Camera(NamedTuple):
     image_height: int
     image_width: int
@@ -27,7 +31,7 @@ class Camera(NamedTuple):
     ground_truth_image_mask: torch.Tensor = None
     ground_truth_depth: torch.Tensor = None
     ground_truth_depth_mask: torch.Tensor = None
-    postprocess: Callable[['Camera', torch.Tensor], torch.Tensor] = lambda camera, x: x
+    postprocess: Callable[['Camera', torch.Tensor], torch.Tensor] = identity_postprocess
     bg_color: torch.Tensor = torch.tensor([0., 0., 0.])
     custom_data: dict = {}
 

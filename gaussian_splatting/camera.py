@@ -70,7 +70,18 @@ def camera2dict(camera: Camera, id):
 
 
 def default_resize_if_mismatch(image: torch.Tensor, expected_height: int, expected_width: int):
-    return torch.nn.functional.interpolate(image.unsqueeze(0), size=(expected_height, expected_width), mode='bilinear', align_corners=False).squeeze(0)
+    # Inria PILtoTorch resizes with Pillow's default BICUBIC before /255.
+    # antialias=True is that cubic in both directions. Each axis uses
+    # scale = max(1, src / dst): shrinking widens the kernel into a low-pass,
+    # enlarging keeps the 4-tap cubic. align_corners=False is Pillow's
+    # pixel-center map, (u + 0.5) * new / old - 0.5.
+    return F.interpolate(
+        image.unsqueeze(0),
+        size=(expected_height, expected_width),
+        mode="bicubic",
+        align_corners=False,
+        antialias=True,
+    ).squeeze(0)
 
 
 def build_camera(

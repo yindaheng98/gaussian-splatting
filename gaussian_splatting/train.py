@@ -47,14 +47,17 @@ def training(dataset: CameraDataset, gaussians: GaussianModel, trainer: Abstract
             epoch_maskpsnr = torch.empty(3, 0)
             random.shuffle(epoch)
         idx = epoch[epoch_idx]
-        loss, out = trainer.step(dataset[idx])
+        # One read. cache_size <= 0 clears the cache on every dataset[idx],
+        # so each extra subscript reloads this view from disk.
+        camera = dataset[idx]
+        loss, out = trainer.step(camera)
         with torch.no_grad():
-            ground_truth_image = dataset[idx].ground_truth_image
+            ground_truth_image = camera.ground_truth_image
             rendered_image = out["render"].detach()
             epoch_psnr = torch.concat([epoch_psnr, psnr(rendered_image, ground_truth_image).cpu()], dim=1)
-            if dataset[idx].ground_truth_image_mask is not None:
-                ground_truth_maskimage = ground_truth_image * dataset[idx].ground_truth_image_mask
-                rendered_maskimage = rendered_image * dataset[idx].ground_truth_image_mask
+            if camera.ground_truth_image_mask is not None:
+                ground_truth_maskimage = ground_truth_image * camera.ground_truth_image_mask
+                rendered_maskimage = rendered_image * camera.ground_truth_image_mask
                 epoch_maskpsnr = torch.concat([epoch_maskpsnr, psnr(rendered_maskimage, ground_truth_maskimage).cpu()], dim=1)
             ema_loss_for_log = 0.4 * loss.item() + 0.6 * ema_loss_for_log
         # Free GPU memory held by the output dict (rasterization intermediates, rendered

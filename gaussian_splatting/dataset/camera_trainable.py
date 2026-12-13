@@ -16,9 +16,15 @@ class TrainableCameraDataset(CameraDataset):
     def __init__(self, cameras: CameraDataset, exposures: List[torch.Tensor] = []):
         super().__init__()
         self.cameras = cameras
-        self.quaternions = nn.Parameter(torch.stack([camera.quaternion for camera in cameras]))
-        self.Ts = nn.Parameter(torch.stack([camera.T for camera in cameras]))
-        self.exposures = nn.Parameter(torch.stack([torch.eye(3, 4, device=camera.T.device) for camera in cameras]))
+        # One pass. Another `for camera in cameras` reloads every view when cache_size <= 0.
+        quaternions = []
+        Ts = []
+        for camera in cameras:
+            quaternions.append(camera.quaternion)
+            Ts.append(camera.T)
+        self.quaternions = nn.Parameter(torch.stack(quaternions))
+        self.Ts = nn.Parameter(torch.stack(Ts))
+        self.exposures = nn.Parameter(torch.eye(3, 4, device=self.Ts.device).repeat(self.Ts.shape[0], 1, 1))
         if len(exposures) > 0:
             assert len(exposures) == len(cameras), "Number of exposures must match number of cameras"
             with torch.no_grad():

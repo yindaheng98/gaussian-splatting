@@ -42,20 +42,19 @@ class TrainableCameraDataset(CameraDataset):
         ).squeeze(0)
         campos = w2c.inverse()[3, :3]
 
-        return Camera(**{
-            **self.cameras[idx]._asdict(),
-            'R': rel_w2c[:3, :3],
-            'world_view_transform': w2c,
-            'full_proj_transform': projmatrix,
-            'camera_center': campos,
-            'quaternion': quaternion,
-            'T': self.Ts[idx, ...],
-            'postprocess': exposure_postprocess,
-            'custom_data': {
-                **self.cameras[idx].custom_data,
+        return viewpoint_camera._replace(
+            R=rel_w2c[:3, :3],
+            world_view_transform=w2c,
+            full_proj_transform=projmatrix,
+            camera_center=campos,
+            quaternion=quaternion,
+            T=self.Ts[idx, ...],
+            postprocess=exposure_postprocess,
+            custom_data={
+                **viewpoint_camera.custom_data,
                 'exposures': self.exposures[idx, ...]
-            }
-        })
+            },
+        )
 
     def to(self, device):
         self.cameras = self.cameras.to(device)

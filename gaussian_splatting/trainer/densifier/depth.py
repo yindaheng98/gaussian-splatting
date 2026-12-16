@@ -26,6 +26,19 @@ def mean_filter(image: torch.Tensor, kernel: int) -> torch.Tensor:
     return F.avg_pool2d(x, kernel_size=kernel, stride=1, padding=pad)[0, 0]
 
 
+def topk_mask(score: torch.Tensor, mask: torch.Tensor, budget: int) -> torch.Tensor:
+    count = int(mask.sum().item())
+    if count <= budget:
+        return mask
+    if budget <= 0:
+        return torch.zeros_like(mask)
+    indices = mask.reshape(-1).nonzero(as_tuple=False).squeeze(1)
+    keep = torch.topk(score.reshape(-1)[indices], budget).indices
+    chosen = torch.zeros(mask.numel(), dtype=torch.bool, device=mask.device)
+    chosen[indices[keep]] = True
+    return chosen.view_as(mask)
+
+
 class DepthDensifier(DensifierWrapper):
     """Add Gaussians on every step where the render disagrees with the ground truth.
 
@@ -63,7 +76,8 @@ class DepthDensifier(DensifierWrapper):
         self.depth_densify_limit_total = depth_densify_limit_total
 
     def densify(self, out, camera: Camera, remaining: int) -> DensificationInstruct:
-        if remaining <= 0:
+        budget = min(self.depth_densify_limit_per_step, remaining)
+        if budget <= 0:
             return DensificationInstruct()
         if camera.ground_truth_image is None or camera.ground_truth_depth is None:
             return DensificationInstruct()
@@ -73,11 +87,12 @@ class DepthDensifier(DensifierWrapper):
         if self.depth_densify_depth_is_inversed:
             depth = self.model.inverse_depth(depth)
         error = mean_filter((render - gt).abs().mean(dim=0), self.depth_densify_kernel)
-        selected = (
+        selection_mask = (
             (camera.ground_truth_depth_mask > self.depth_densify_depth_mask_threshold) &
             (error > self.depth_densify_error_threshold) &
             (depth > 0)
         )
+        selection_mask = topk_mask(error, selection_mask, budget)
 
     def densify_and_prune(self, loss, out, camera, step: int) -> DensificationInstruct:
         ret = super().densify_and_prune(loss, out, camera, step)
@@ -99,6 +114,7 @@ def DepthDensifierWrapper(
         *args,
         depth_densify_error_threshold=0.1,
         depth_densify_kernel=5,
+        depth_densify_depth_mask_threshold=0.5,
         depth_densify_depth_is_inversed=True,
         depth_densify_min_scale=1e-6,
         depth_densify_init_opacity=0.1,
@@ -109,6 +125,7 @@ def DepthDensifierWrapper(
         base_densifier_constructor(model, dataset, *args, **configs),
         depth_densify_error_threshold=depth_densify_error_threshold,
         depth_densify_kernel=depth_densify_kernel,
+        depth_densify_depth_mask_threshold=depth_densify_depth_mask_threshold,
         depth_densify_depth_is_inversed=depth_densify_depth_is_inversed,
         depth_densify_min_scale=depth_densify_min_scale,
         depth_densify_init_opacity=depth_densify_init_opacity,

@@ -45,6 +45,18 @@ class DepthDensifier(DensifierWrapper):
         self.depth_densify_limit_per_step = depth_densify_limit_per_step
         self.depth_densify_limit_total = depth_densify_limit_total
 
+    def densify_and_prune(self, loss, out, camera, step: int) -> DensificationInstruct:
+        ret = super().densify_and_prune(loss, out, camera, step)
+        n = self.model.get_xyz.shape[0]
+        if ret.remove_mask is not None:
+            n -= int(ret.remove_mask.sum().item())
+        if ret.new_xyz is not None:
+            n += ret.new_xyz.shape[0]
+        remaining = self.depth_densify_limit_total - n
+        if remaining <= 0:
+            return ret
+        return self.densify(out, camera, remaining).merge(ret)
+
 
 def DepthDensifierWrapper(
         base_densifier_constructor: Callable[..., AbstractDensifier],

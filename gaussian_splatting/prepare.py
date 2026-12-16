@@ -60,6 +60,12 @@ basemodes = {
     "normal-densify": NormalOpacityResetDensificationTrainer,
     "normal-camera": NormalCameraTrainer,
     "normal-camera-densify": NormalOpacityResetDensificationCameraTrainer,
+    "depthdensify": OpacityResetDepthDensifyTrainer,
+    "camera-depthdensify": OpacityResetDepthDensifyCameraTrainer,
+    "nodepth-depthdensify": BaseOpacityResetDepthDensifyTrainer,
+    "nodepth-camera-depthdensify": BaseOpacityResetDepthDensifyCameraTrainer,
+    "normal-depthdensify": NormalOpacityResetDepthDensifyTrainer,
+    "normal-camera-depthdensify": NormalOpacityResetDepthDensifyCameraTrainer,
 }
 shliftmodes = {
     "base": SHLiftTrainer,
@@ -74,6 +80,12 @@ shliftmodes = {
     "normal-densify": NormalSHLiftOpacityResetDensificationTrainer,
     "normal-camera": NormalSHLiftCameraTrainer,
     "normal-camera-densify": NormalSHLiftOpacityResetDensificationCameraTrainer,
+    "depthdensify": SHLiftOpacityResetDepthDensifyTrainer,
+    "camera-depthdensify": SHLiftOpacityResetDepthDensifyCameraTrainer,
+    "nodepth-depthdensify": BaseSHLiftOpacityResetDepthDensifyTrainer,
+    "nodepth-camera-depthdensify": BaseSHLiftOpacityResetDepthDensifyCameraTrainer,
+    "normal-depthdensify": NormalSHLiftOpacityResetDepthDensifyTrainer,
+    "normal-camera-depthdensify": NormalSHLiftOpacityResetDepthDensifyCameraTrainer,
 }
 
 

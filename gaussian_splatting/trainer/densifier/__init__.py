@@ -6,3 +6,5 @@ from .pruner import OpacityPruner, OpacityPrunerDensifierWrapper, OpacityPrunerT
 from .depth import DepthDensifier, DepthDensifierWrapper, DepthDensifierTrainerWrapper
 from .combinations import DensificationTrainerWrapper, BaseDensificationTrainer
 from .combinations import DensificationDensifierWrapper
+from .combinations import DepthDensifyTrainerWrapper, BaseDepthDensifyTrainer
+from .combinations import DepthDensifyDensifierWrapper

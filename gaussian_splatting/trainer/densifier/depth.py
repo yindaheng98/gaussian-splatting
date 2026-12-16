@@ -1,5 +1,5 @@
 from functools import partial
-from typing import Callable, Tuple
+from typing import Callable
 
 import torch
 import torch.nn.functional as F
@@ -10,6 +10,20 @@ from gaussian_splatting.utils import RGB2SH, unproject
 
 from .abc import AbstractDensifier, DensificationInstruct, DensifierWrapper
 from .trainer import DensificationTrainer
+
+
+def mean_filter(image: torch.Tensor, kernel: int) -> torch.Tensor:
+    """Box filter. ``image`` is ``H x W`` and the output keeps that size."""
+    if kernel <= 1:
+        return image
+    pad = kernel // 2
+    x = image[None, None]
+    # reflect keeps the border average from being pulled toward zero. Fall
+    # back when the image is smaller than the padding reflect can accept.
+    if image.shape[-2] > pad and image.shape[-1] > pad:
+        x = F.pad(x, (pad, pad, pad, pad), mode="reflect")
+        return F.avg_pool2d(x, kernel_size=kernel, stride=1)[0, 0]
+    return F.avg_pool2d(x, kernel_size=kernel, stride=1, padding=pad)[0, 0]
 
 
 class DepthDensifier(DensifierWrapper):

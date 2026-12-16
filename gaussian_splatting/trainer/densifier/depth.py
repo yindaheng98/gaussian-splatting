@@ -6,7 +6,7 @@ import torch.nn.functional as F
 
 from gaussian_splatting import Camera, GaussianModel
 from gaussian_splatting.dataset import CameraDataset
-from gaussian_splatting.utils import RGB2SH, unproject
+from gaussian_splatting.utils import RGB2SH, unproject_world
 
 from .abc import AbstractDensifier, DensificationInstruct, DensifierWrapper
 from .trainer import DensificationTrainer
@@ -75,6 +75,42 @@ class DepthDensifier(DensifierWrapper):
         self.depth_densify_limit_per_step = depth_densify_limit_per_step
         self.depth_densify_limit_total = depth_densify_limit_total
 
+    def new_points(self, camera: Camera, depth: torch.Tensor, gt: torch.Tensor, indices: torch.Tensor) -> DensificationInstruct:
+        if not indices.any():
+            return DensificationInstruct()
+        device = self.model._xyz.device
+        dtype = self.model._xyz.dtype
+
+        xyz = unproject_world(depth, camera.K, camera.R, camera.T, indices).detach()
+
+        colors = gt.permute(1, 2, 0)[indices].detach()
+        n = xyz.shape[0]
+        features_dc = RGB2SH(colors).unsqueeze(1).contiguous()
+        n_rest = (self.model.max_sh_degree + 1) ** 2 - 1
+        features_rest = torch.zeros((n, n_rest, 3), device=device, dtype=dtype)
+
+        opacity = self.model.inverse_opacity_activation(
+            torch.full((n, 1), self.depth_densify_init_opacity, device=device, dtype=dtype)
+        )
+
+        fx = camera.K[0, 0]
+        fy = camera.K[1, 1]
+        pixel = depth[indices] * self.depth_densify_kernel / torch.sqrt(fx * fy)
+        scaling = self.model.scaling_inverse_activation(pixel.clamp_min(self.depth_densify_min_scale))
+        scaling = scaling[:, None].repeat(1, 3)
+
+        rotation = torch.zeros((n, 4), device=device, dtype=dtype)
+        rotation[:, 0] = 1
+
+        return DensificationInstruct(
+            new_xyz=xyz.contiguous(),
+            new_features_dc=features_dc,
+            new_features_rest=features_rest,
+            new_opacity=opacity.contiguous(),
+            new_scaling=scaling.contiguous(),
+            new_rotation=rotation,
+        )
+
     def densify(self, out, camera: Camera, remaining: int) -> DensificationInstruct:
         budget = min(self.depth_densify_limit_per_step, remaining)
         if budget <= 0:
@@ -93,6 +129,7 @@ class DepthDensifier(DensifierWrapper):
             (depth > 0)
         )
         selection_mask = topk_mask(error, selection_mask, budget)
+        return self.new_points(camera, depth, gt, selection_mask)
 
     def densify_and_prune(self, loss, out, camera, step: int) -> DensificationInstruct:
         ret = super().densify_and_prune(loss, out, camera, step)

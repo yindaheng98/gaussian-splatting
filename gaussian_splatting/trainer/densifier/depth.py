@@ -1,0 +1,82 @@
+from functools import partial
+from typing import Callable, Tuple
+
+import torch
+import torch.nn.functional as F
+
+from gaussian_splatting import Camera, GaussianModel
+from gaussian_splatting.dataset import CameraDataset
+from gaussian_splatting.utils import RGB2SH, unproject
+
+from .abc import AbstractDensifier, DensificationInstruct, DensifierWrapper
+from .trainer import DensificationTrainer
+
+
+class DepthDensifier(DensifierWrapper):
+    """Add Gaussians on every step where the render disagrees with the ground truth.
+
+    The candidate mask is the mean-filtered absolute error, multiplied by the
+    ground-truth depth mask, then thresholded. Each selected pixel is
+    unprojected with that pixel's ground-truth depth and appended as a new point.
+
+    ``depth_densify_limit_per_step`` caps one step: extra pixels above the
+    threshold are dropped by keeping the highest scores. ``depth_densify_limit_total``
+    caps the model. Once that many points are present, later steps add nothing.
+    """
+
+    def __init__(
+        self, base_densifier: AbstractDensifier,
+        depth_densify_error_threshold=0.1,
+        depth_densify_kernel=5,
+        depth_densify_depth_is_inversed=True,
+        depth_densify_min_scale=1e-6,
+        depth_densify_init_opacity=0.1,
+        depth_densify_limit_per_step=1000,
+        depth_densify_limit_total=10000*1000,
+    ):
+        super().__init__(base_densifier)
+        if depth_densify_kernel < 1 or depth_densify_kernel % 2 == 0:
+            raise ValueError(f"depth_densify_kernel must be a positive odd integer, got {depth_densify_kernel}")
+        self.depth_densify_error_threshold = depth_densify_error_threshold
+        self.depth_densify_kernel = depth_densify_kernel
+        self.depth_densify_depth_is_inversed = depth_densify_depth_is_inversed
+        self.depth_densify_min_scale = depth_densify_min_scale
+        self.depth_densify_init_opacity = depth_densify_init_opacity
+        self.depth_densify_limit_per_step = depth_densify_limit_per_step
+        self.depth_densify_limit_total = depth_densify_limit_total
+
+
+def DepthDensifierWrapper(
+        base_densifier_constructor: Callable[..., AbstractDensifier],
+        model: GaussianModel,
+        dataset: CameraDataset,
+        *args,
+        depth_densify_error_threshold=0.1,
+        depth_densify_kernel=5,
+        depth_densify_depth_is_inversed=True,
+        depth_densify_min_scale=1e-6,
+        depth_densify_init_opacity=0.1,
+        depth_densify_limit_per_step=1000,
+        depth_densify_limit_total=10000*1000,
+        **configs):
+    return DepthDensifier(
+        base_densifier_constructor(model, dataset, *args, **configs),
+        depth_densify_error_threshold=depth_densify_error_threshold,
+        depth_densify_kernel=depth_densify_kernel,
+        depth_densify_depth_is_inversed=depth_densify_depth_is_inversed,
+        depth_densify_min_scale=depth_densify_min_scale,
+        depth_densify_init_opacity=depth_densify_init_opacity,
+        depth_densify_limit_per_step=depth_densify_limit_per_step,
+        depth_densify_limit_total=depth_densify_limit_total,
+    )
+
+
+def DepthDensifierTrainerWrapper(
+        base_densifier_constructor: Callable[..., AbstractDensifier],
+        model: GaussianModel, dataset: CameraDataset, *args,
+        **configs):
+    return DensificationTrainer.from_densifier_constructor(
+        partial(DepthDensifierWrapper, base_densifier_constructor),
+        model, dataset, *args,
+        **configs
+    )

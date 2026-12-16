@@ -15,9 +15,10 @@ from .trainer import DensificationTrainer
 class DepthDensifier(DensifierWrapper):
     """Add Gaussians on every step where the render disagrees with the ground truth.
 
-    The candidate mask is the mean-filtered absolute error, multiplied by the
-    ground-truth depth mask, then thresholded. Each selected pixel is
-    unprojected with that pixel's ground-truth depth and appended as a new point.
+    Candidates are pixels whose ground-truth depth mask is above
+    ``depth_densify_depth_mask_threshold``. Inside that region, the mean-filtered
+    absolute error is thresholded and the highest scores are kept. Each selected
+    pixel is unprojected with that pixel's ground-truth depth.
 
     ``depth_densify_limit_per_step`` caps one step: extra pixels above the
     threshold are dropped by keeping the highest scores. ``depth_densify_limit_total``
@@ -28,6 +29,7 @@ class DepthDensifier(DensifierWrapper):
         self, base_densifier: AbstractDensifier,
         depth_densify_error_threshold=0.1,
         depth_densify_kernel=5,
+        depth_densify_depth_mask_threshold=0.5,
         depth_densify_depth_is_inversed=True,
         depth_densify_min_scale=1e-6,
         depth_densify_init_opacity=0.1,
@@ -39,6 +41,7 @@ class DepthDensifier(DensifierWrapper):
             raise ValueError(f"depth_densify_kernel must be a positive odd integer, got {depth_densify_kernel}")
         self.depth_densify_error_threshold = depth_densify_error_threshold
         self.depth_densify_kernel = depth_densify_kernel
+        self.depth_densify_depth_mask_threshold = depth_densify_depth_mask_threshold
         self.depth_densify_depth_is_inversed = depth_densify_depth_is_inversed
         self.depth_densify_min_scale = depth_densify_min_scale
         self.depth_densify_init_opacity = depth_densify_init_opacity
@@ -51,9 +54,16 @@ class DepthDensifier(DensifierWrapper):
         if camera.ground_truth_image is None or camera.ground_truth_depth is None:
             return DensificationInstruct()
         render = out["render"].detach()
+        gt = camera.ground_truth_image
         depth = camera.ground_truth_depth.detach()
         if self.depth_densify_depth_is_inversed:
             depth = self.model.inverse_depth(depth)
+        error = mean_filter((render - gt).abs().mean(dim=0), self.depth_densify_kernel)
+        selected = (
+            (camera.ground_truth_depth_mask > self.depth_densify_depth_mask_threshold) &
+            (error > self.depth_densify_error_threshold) &
+            (depth > 0)
+        )
 
     def densify_and_prune(self, loss, out, camera, step: int) -> DensificationInstruct:
         ret = super().densify_and_prune(loss, out, camera, step)

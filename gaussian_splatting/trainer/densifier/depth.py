@@ -60,6 +60,8 @@ class DepthDensifier(DensifierWrapper):
         depth_densify_depth_is_inversed=True,
         depth_densify_min_scale=1e-6,
         depth_densify_init_opacity=0.1,
+        depth_densify_from_iter=500,
+        depth_densify_until_iter=15000,
         depth_densify_limit_per_step=1000,
         depth_densify_limit_total=10000*1000,
     ):
@@ -72,6 +74,8 @@ class DepthDensifier(DensifierWrapper):
         self.depth_densify_depth_is_inversed = depth_densify_depth_is_inversed
         self.depth_densify_min_scale = depth_densify_min_scale
         self.depth_densify_init_opacity = depth_densify_init_opacity
+        self.depth_densify_from_iter = depth_densify_from_iter
+        self.depth_densify_until_iter = depth_densify_until_iter
         self.depth_densify_limit_per_step = depth_densify_limit_per_step
         self.depth_densify_limit_total = depth_densify_limit_total
 
@@ -133,6 +137,8 @@ class DepthDensifier(DensifierWrapper):
 
     def densify_and_prune(self, loss, out, camera, step: int) -> DensificationInstruct:
         ret = super().densify_and_prune(loss, out, camera, step)
+        if not self.depth_densify_from_iter <= step <= self.depth_densify_until_iter:
+            return ret
         n = self.model.get_xyz.shape[0]
         if ret.remove_mask is not None:
             n -= int(ret.remove_mask.sum().item())
@@ -155,6 +161,8 @@ def DepthDensifierWrapper(
         depth_densify_depth_is_inversed=True,
         depth_densify_min_scale=1e-6,
         depth_densify_init_opacity=0.1,
+        depth_densify_from_iter=500,
+        depth_densify_until_iter=15000,
         depth_densify_limit_per_step=1000,
         depth_densify_limit_total=10000*1000,
         **configs):
@@ -166,6 +174,8 @@ def DepthDensifierWrapper(
         depth_densify_depth_is_inversed=depth_densify_depth_is_inversed,
         depth_densify_min_scale=depth_densify_min_scale,
         depth_densify_init_opacity=depth_densify_init_opacity,
+        depth_densify_from_iter=depth_densify_from_iter,
+        depth_densify_until_iter=depth_densify_until_iter,
         depth_densify_limit_per_step=depth_densify_limit_per_step,
         depth_densify_limit_total=depth_densify_limit_total,
     )

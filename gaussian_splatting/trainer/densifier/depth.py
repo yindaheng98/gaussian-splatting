@@ -45,6 +45,16 @@ class DepthDensifier(DensifierWrapper):
         self.depth_densify_limit_per_step = depth_densify_limit_per_step
         self.depth_densify_limit_total = depth_densify_limit_total
 
+    def densify(self, out, camera: Camera, remaining: int) -> DensificationInstruct:
+        if remaining <= 0:
+            return DensificationInstruct()
+        if camera.ground_truth_image is None or camera.ground_truth_depth is None:
+            return DensificationInstruct()
+        render = out["render"].detach()
+        depth = camera.ground_truth_depth.detach()
+        if self.depth_densify_depth_is_inversed:
+            depth = self.model.inverse_depth(depth)
+
     def densify_and_prune(self, loss, out, camera, step: int) -> DensificationInstruct:
         ret = super().densify_and_prune(loss, out, camera, step)
         n = self.model.get_xyz.shape[0]

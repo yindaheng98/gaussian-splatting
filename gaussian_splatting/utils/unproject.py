@@ -22,3 +22,8 @@ def unproject(depth, K, indices=None):
     if indices is None:
         xyz = xyz.reshape(height, width, 3)
     return xyz
+
+
+def unproject_world(depth, K, R, T, indices=None):
+    """World-space points. ``cam = R @ world + T``."""
+    return (unproject(depth, K, indices) - T) @ R

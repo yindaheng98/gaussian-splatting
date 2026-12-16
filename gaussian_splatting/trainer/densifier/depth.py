@@ -40,16 +40,11 @@ def topk_mask(score: torch.Tensor, mask: torch.Tensor, budget: int) -> torch.Ten
 
 
 class DepthDensifier(DensifierWrapper):
-    """Add Gaussians on every step where the render disagrees with the ground truth.
+    """Collect depth candidates per view, then add them together.
 
-    Candidates are pixels whose ground-truth depth mask is above
-    ``depth_densify_depth_mask_threshold``. Inside that region, the mean-filtered
-    absolute error is thresholded and the highest scores are kept. Each selected
-    pixel is unprojected with that pixel's ground-truth depth.
-
-    ``depth_densify_limit_per_step`` caps one step: extra pixels above the
-    threshold are dropped by keeping the highest scores. ``depth_densify_limit_total``
-    caps the model. Once that many points are present, later steps add nothing.
+    Each step replaces the stored points of the current view. Every
+    ``depth_densify_interval`` steps the stored points from all views are
+    ranked together, the top scores are added, and the store is cleared.
     """
 
     def __init__(
@@ -62,7 +57,8 @@ class DepthDensifier(DensifierWrapper):
         depth_densify_init_opacity=0.8,
         depth_densify_from_iter=500,
         depth_densify_until_iter=15000,
-        depth_densify_limit_per_step=1000,
+        depth_densify_interval=100,
+        depth_densify_limit_per_step=10000,
         depth_densify_limit_total=10000*1000,
     ):
         super().__init__(base_densifier)
@@ -76,51 +72,30 @@ class DepthDensifier(DensifierWrapper):
         self.depth_densify_init_opacity = depth_densify_init_opacity
         self.depth_densify_from_iter = depth_densify_from_iter
         self.depth_densify_until_iter = depth_densify_until_iter
+        self.depth_densify_interval = depth_densify_interval
         self.depth_densify_limit_per_step = depth_densify_limit_per_step
         self.depth_densify_limit_total = depth_densify_limit_total
+        self.candidates = {}
 
-    def new_points(self, camera: Camera, depth: torch.Tensor, gt: torch.Tensor, indices: torch.Tensor) -> DensificationInstruct:
-        if not indices.any():
-            return DensificationInstruct()
-        device = self.model._xyz.device
-        dtype = self.model._xyz.dtype
-
+    def new_points(self, camera: Camera, depth: torch.Tensor, gt: torch.Tensor, indices: torch.Tensor):
         xyz = unproject_world(depth, camera.K, camera.R, camera.T, indices).detach()
-
         colors = gt.permute(1, 2, 0)[indices].detach()
-        n = xyz.shape[0]
-        features_dc = RGB2SH(colors).unsqueeze(1).contiguous()
-        n_rest = (self.model.max_sh_degree + 1) ** 2 - 1
-        features_rest = torch.zeros((n, n_rest, 3), device=device, dtype=dtype)
-
-        opacity = self.model.inverse_opacity_activation(
-            torch.full((n, 1), self.depth_densify_init_opacity, device=device, dtype=dtype)
-        )
 
         fx = camera.K[0, 0]
         fy = camera.K[1, 1]
         pixel = depth[indices] * self.depth_densify_kernel / torch.sqrt(fx * fy)
         scaling = self.model.scaling_inverse_activation(pixel.clamp_min(self.depth_densify_min_scale))
-        scaling = scaling[:, None].repeat(1, 3)
+        return {
+            "xyz": xyz.contiguous(),
+            "colors": colors.contiguous(),
+            "scaling": scaling.contiguous(),
+        }
 
-        rotation = torch.zeros((n, 4), device=device, dtype=dtype)
-        rotation[:, 0] = 1
-
-        return DensificationInstruct(
-            new_xyz=xyz.contiguous(),
-            new_features_dc=features_dc,
-            new_features_rest=features_rest,
-            new_opacity=opacity.contiguous(),
-            new_scaling=scaling.contiguous(),
-            new_rotation=rotation,
-        )
-
-    def densify(self, out, camera: Camera, remaining: int) -> DensificationInstruct:
-        budget = min(self.depth_densify_limit_per_step, remaining)
-        if budget <= 0:
-            return DensificationInstruct()
+    def update_densification_stats(self, out, camera: Camera):
+        key = camera.ground_truth_image_path
         if camera.ground_truth_image is None or camera.ground_truth_depth is None:
-            return DensificationInstruct()
+            self.candidates.pop(key, None)
+            return
         render = out["render"].detach()
         gt = camera.ground_truth_image
         depth = camera.ground_truth_depth.detach()
@@ -132,12 +107,49 @@ class DepthDensifier(DensifierWrapper):
             (error > self.depth_densify_error_threshold) &
             (depth > 0)
         )
-        selection_mask = topk_mask(error, selection_mask, budget)
-        return self.new_points(camera, depth, gt, selection_mask)
+        if not selection_mask.any():
+            self.candidates.pop(key, None)
+            return
+        self.candidates[key] = {
+            "score": error[selection_mask],
+            **self.new_points(camera, depth, gt, selection_mask),
+        }
+
+    def densify(self, remaining: int) -> DensificationInstruct:
+        budget = min(self.depth_densify_limit_per_step, remaining)
+        if budget <= 0 or len(self.candidates) == 0:
+            return DensificationInstruct()
+        stored = list(self.candidates.values())
+        score = torch.cat([item["score"] for item in stored])
+        chosen = topk_mask(score, torch.ones(score.shape[0], dtype=torch.bool, device=score.device), budget)
+        n = int(chosen.sum().item())
+        if n == 0:
+            return DensificationInstruct()
+
+        xyz = torch.cat([item["xyz"] for item in stored])[chosen]
+        colors = torch.cat([item["colors"] for item in stored])[chosen]
+        scaling = torch.cat([item["scaling"] for item in stored])[chosen]
+        device, dtype = xyz.device, xyz.dtype
+        rotation = torch.zeros((n, 4), device=device, dtype=dtype)
+        rotation[:, 0] = 1
+        n_rest = (self.model.max_sh_degree + 1) ** 2 - 1
+        return DensificationInstruct(
+            new_xyz=xyz,
+            new_features_dc=RGB2SH(colors).unsqueeze(1),
+            new_features_rest=torch.zeros((n, n_rest, 3), device=device, dtype=dtype),
+            new_opacity=self.model.inverse_opacity_activation(
+                torch.full((n, 1), self.depth_densify_init_opacity, device=device, dtype=dtype)
+            ),
+            new_scaling=scaling[:, None].repeat(1, 3),
+            new_rotation=rotation,
+        )
 
     def densify_and_prune(self, loss, out, camera, step: int) -> DensificationInstruct:
         ret = super().densify_and_prune(loss, out, camera, step)
         if not self.depth_densify_from_iter <= step <= self.depth_densify_until_iter:
+            return ret
+        self.update_densification_stats(out, camera)
+        if step % self.depth_densify_interval != 0:
             return ret
         n = self.model.get_xyz.shape[0]
         if ret.remove_mask is not None:
@@ -147,7 +159,9 @@ class DepthDensifier(DensifierWrapper):
         remaining = self.depth_densify_limit_total - n
         if remaining <= 0:
             return ret
-        return self.densify(out, camera, remaining).merge(ret)
+        added = self.densify(remaining)
+        self.candidates.clear()
+        return added.merge(ret)
 
 
 def DepthDensifierWrapper(
@@ -163,7 +177,8 @@ def DepthDensifierWrapper(
         depth_densify_init_opacity=0.1,
         depth_densify_from_iter=500,
         depth_densify_until_iter=15000,
-        depth_densify_limit_per_step=1000,
+        depth_densify_interval=100,
+        depth_densify_limit_per_step=10000,
         depth_densify_limit_total=10000*1000,
         **configs):
     return DepthDensifier(
@@ -176,6 +191,7 @@ def DepthDensifierWrapper(
         depth_densify_init_opacity=depth_densify_init_opacity,
         depth_densify_from_iter=depth_densify_from_iter,
         depth_densify_until_iter=depth_densify_until_iter,
+        depth_densify_interval=depth_densify_interval,
         depth_densify_limit_per_step=depth_densify_limit_per_step,
         depth_densify_limit_total=depth_densify_limit_total,
     )

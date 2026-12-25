@@ -55,7 +55,7 @@ class DepthDensifier(DensifierWrapper):
         depth_densify_image_mask_threshold=0,
         depth_densify_depth_is_inversed=True,
         depth_densify_min_scale=1e-6,
-        depth_densify_init_opacity=0.8,
+        depth_densify_init_opacity=0.1,
         depth_densify_from_iter=500,
         depth_densify_until_iter=15000,
         depth_densify_interval=100,

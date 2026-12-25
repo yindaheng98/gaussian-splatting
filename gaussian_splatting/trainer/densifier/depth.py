@@ -52,6 +52,7 @@ class DepthDensifier(DensifierWrapper):
         depth_densify_error_threshold=0.1,
         depth_densify_kernel=5,
         depth_densify_depth_mask_threshold=0.5,
+        depth_densify_image_mask_threshold=0,
         depth_densify_depth_is_inversed=True,
         depth_densify_min_scale=1e-6,
         depth_densify_init_opacity=0.8,
@@ -67,6 +68,7 @@ class DepthDensifier(DensifierWrapper):
         self.depth_densify_error_threshold = depth_densify_error_threshold
         self.depth_densify_kernel = depth_densify_kernel
         self.depth_densify_depth_mask_threshold = depth_densify_depth_mask_threshold
+        self.depth_densify_image_mask_threshold = depth_densify_image_mask_threshold
         self.depth_densify_depth_is_inversed = depth_densify_depth_is_inversed
         self.depth_densify_min_scale = depth_densify_min_scale
         self.depth_densify_init_opacity = depth_densify_init_opacity
@@ -103,10 +105,17 @@ class DepthDensifier(DensifierWrapper):
             depth = self.model.inverse_depth(depth)
         error = mean_filter((render - gt).abs().mean(dim=0), self.depth_densify_kernel)
         selection_mask = (
-            (camera.ground_truth_depth_mask > self.depth_densify_depth_mask_threshold) &
             (error > self.depth_densify_error_threshold) &
             (depth > 0)
         )
+        if camera.ground_truth_depth_mask is not None:
+            selection_mask = selection_mask & (
+                camera.ground_truth_depth_mask > self.depth_densify_depth_mask_threshold
+            )
+        if camera.ground_truth_image_mask is not None:
+            selection_mask = selection_mask & (
+                camera.ground_truth_image_mask > self.depth_densify_image_mask_threshold
+            )
         if not selection_mask.any():
             self.candidates.pop(key, None)
             return
@@ -172,6 +181,7 @@ def DepthDensifierWrapper(
         depth_densify_error_threshold=0.1,
         depth_densify_kernel=5,
         depth_densify_depth_mask_threshold=0.5,
+        depth_densify_image_mask_threshold=0,
         depth_densify_depth_is_inversed=True,
         depth_densify_min_scale=1e-6,
         depth_densify_init_opacity=0.1,
@@ -186,6 +196,7 @@ def DepthDensifierWrapper(
         depth_densify_error_threshold=depth_densify_error_threshold,
         depth_densify_kernel=depth_densify_kernel,
         depth_densify_depth_mask_threshold=depth_densify_depth_mask_threshold,
+        depth_densify_image_mask_threshold=depth_densify_image_mask_threshold,
         depth_densify_depth_is_inversed=depth_densify_depth_is_inversed,
         depth_densify_min_scale=depth_densify_min_scale,
         depth_densify_init_opacity=depth_densify_init_opacity,
